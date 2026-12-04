@@ -1,0 +1,1 @@
+"""UFCStats event ingestion."""

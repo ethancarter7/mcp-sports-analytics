@@ -1,0 +1,4 @@
+beautifulsoup4==4.15.0
+nodriver==0.50.3
+psycopg[binary]==3.2.10
+pytest==8.4.2
