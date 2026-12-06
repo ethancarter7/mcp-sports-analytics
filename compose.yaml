@@ -60,6 +60,12 @@ services:
       - ON_ERROR_STOP=1
       - -f
       - /migrations/002_event_bouts.sql
+      - -f
+      - /migrations/003_bout_summary.sql
+      - -f
+      - /migrations/004_bout_details.sql
+      - -f
+      - /migrations/005_rename_bout_summary.sql
     depends_on:
       postgres:
         condition: service_healthy
