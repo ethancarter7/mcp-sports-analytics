@@ -15,10 +15,27 @@ TIME_PATTERN = re.compile(r"^(\d+):([0-5]\d)$")
 ROUND_PATTERN = re.compile(r"^Round\s+(\d+)$", re.IGNORECASE)
 MISSING = {"--", "---"}
 STRIKE_SPLITS = ("head", "body", "leg", "distance", "clinch", "ground")
+UNAVAILABLE_MESSAGE = "Round-by-round stats not currently available."
 
 
 class FightDetailsParseError(ValueError):
     pass
+
+
+def fight_stats_unavailable(html: str) -> bool:
+    """Recognize a complete UFCStats fight page that explicitly lacks round stats."""
+    soup = BeautifulSoup(html, "html.parser")
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    if not title.endswith("| UFC Stats"):
+        return False
+    if UNAVAILABLE_MESSAGE not in soup.get_text(" ", strip=True):
+        return False
+    links = soup.select('a[href*="fighter-details/"]')
+    try:
+        fighter_ids = {_fighter_id_and_name(link)[0] for link in links}
+    except FightDetailsParseError:
+        return False
+    return len(fighter_ids) == 2
 
 
 @dataclass(frozen=True)

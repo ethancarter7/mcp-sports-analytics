@@ -2,10 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from ufc_ingest.bouts.details_parser import FightDetailsParseError, parse_fight_details
+from ufc_ingest.bouts.details_parser import (
+    FightDetailsParseError, fight_stats_unavailable, parse_fight_details,
+)
 
 
 HTML = (Path(__file__).parent / "fixtures" / "fight_details.html").read_text()
+UNAVAILABLE_HTML = (Path(__file__).parent / "fixtures" / "fight_stats_unavailable.html").read_text()
 FIGHT_ID = "7de3df8199eafe71"
 
 
@@ -42,6 +45,14 @@ def test_missing_control_time_is_nullable():
 def test_rejects_challenge_or_incomplete_page():
     with pytest.raises(FightDetailsParseError, match="Expected four statistics tables"):
         parse_fight_details(FIGHT_ID, "<html><title>Loading…</title></html>")
+
+
+def test_recognizes_explicitly_unavailable_round_statistics():
+    assert fight_stats_unavailable(UNAVAILABLE_HTML)
+    assert not fight_stats_unavailable(HTML)
+    assert not fight_stats_unavailable("<title>UFC Stats</title>Round-by-round stats not currently available.")
+    with pytest.raises(FightDetailsParseError):
+        parse_fight_details(FIGHT_ID, UNAVAILABLE_HTML)
 
 
 def test_rejects_disagreement_between_stat_tables():

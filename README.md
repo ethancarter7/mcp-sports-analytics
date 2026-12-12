@@ -58,12 +58,12 @@ docker compose run --rm --no-deps airflow-scheduler bash -lc 'xvfb-run -a python
 docker compose exec airflow-scheduler airflow dags trigger ufc_fight_detail_backfill
 ```
 
-Each successful fight stores its source HTML in `raw.bout_detail_fetch`, two rows in `raw.bout_fighter_totals`, and two rows per round in `raw.bout_fighter_round_stats`. Counts such as strikes and takedowns are stored as landed and attempted integers; percentages can be calculated later. `--` source values become null. The collector uses one browser tab, waits at least two seconds between pages, and commits one fight at a time. Failed fight IDs remain pending for a retry. The full historical run contains thousands of pages and can take several hours.
+Each successful fight stores its source HTML in `raw.bout_detail_fetch`, two rows in `raw.bout_fighter_totals`, and two rows per round in `raw.bout_fighter_round_stats`. Counts such as strikes and takedowns are stored as landed and attempted integers; percentages can be calculated later. `--` source values become null. When UFCStats explicitly says round-by-round statistics are unavailable, the collector saves that page in `raw.bout_detail_unavailable` and skips it on normal reruns. Other failed pages remain pending for a retry. Use `backfill-fight-details --retry-unavailable` to recheck unavailable pages after the source changes. The collector waits at least two seconds between pages, restarts its browser periodically, and commits one fight at a time. The full historical run contains thousands of pages and can take several hours.
 
 Inspect coverage:
 
 ```sh
-docker compose exec postgres psql -U ufc -d ufc -c 'SELECT count(*) FROM raw.bout_detail_fetch; SELECT count(*) FROM raw.bout_fighter_totals; SELECT count(*) FROM raw.bout_fighter_round_stats;'
+docker compose exec postgres psql -U ufc -d ufc -c 'SELECT count(*) FROM raw.bout_detail_fetch; SELECT count(*) FROM raw.bout_detail_unavailable; SELECT count(*) FROM raw.bout_fighter_totals; SELECT count(*) FROM raw.bout_fighter_round_stats;'
 ```
 
 `raw.bout_summary` remains the event-page summary and source cross-check while detailed coverage grows. Fighter order on fight pages can differ from event-page order; use fighter IDs to join records.
@@ -85,7 +85,7 @@ docker compose run --rm --no-deps -v "$PWD/tests:/opt/airflow/tests:ro" airflow-
 
 The integration tests truncate only databases whose names end in `_test`, create fixture events, and check idempotence and rollback. Run `createdb` when the main `ufc` database is idle; PostgreSQL cannot clone a database with active connections. If `ufc_test` already exists, skip that command.
 
-If `ufc_test` already existed before these migrations, apply them to it once with `docker compose run --rm --no-deps ufc-db-migrate psql -h postgres -U ufc -d ufc_test -v ON_ERROR_STOP=1 -f /migrations/002_event_bouts.sql -f /migrations/003_bout_summary.sql -f /migrations/004_bout_details.sql -f /migrations/005_rename_bout_summary.sql`.
+If `ufc_test` already existed before these migrations, apply them to it once with `docker compose run --rm --no-deps ufc-db-migrate psql -h postgres -U ufc -d ufc_test -v ON_ERROR_STOP=1 -f /migrations/002_event_bouts.sql -f /migrations/003_bout_summary.sql -f /migrations/004_bout_details.sql -f /migrations/005_rename_bout_summary.sql -f /migrations/006_bout_detail_unavailable.sql`.
 
 ## Data
 
@@ -95,6 +95,7 @@ If `ufc_test` already existed before these migrations, apply them to it once wit
 - `raw.bout`: source bout ID, event ID, detail URL, order on the event page, and first/last-seen times.
 - `raw.bout_summary`: one event-page summary per bout, including both fighters, outcome, method, finish, headline figures, source fetch, and parsing status.
 - `raw.bout_detail_fetch`: exact fetched fight-page HTML, source URL, fetch time, SHA-256 digest, and round count.
+- `raw.bout_detail_unavailable`: source HTML and check time for fight pages that explicitly say round statistics are unavailable.
 - `raw.bout_fighter_totals`: one row per fighter per fight, with totals and striking breakdowns.
 - `raw.bout_fighter_round_stats`: one row per fighter per round, with the same detailed metrics.
 

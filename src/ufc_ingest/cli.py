@@ -29,10 +29,16 @@ def main() -> None:
         "--force", action="store_true",
         help="Reparse saved event pages even when their bout summaries are current",
     )
+    parser.add_argument(
+        "--retry-unavailable", action="store_true",
+        help="Recheck fight pages previously marked as lacking round statistics",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
 
     if args.command == "backfill-bout-summary":
+        if args.retry_unavailable:
+            parser.error("--retry-unavailable applies only to backfill-fight-details")
         if args.limit is not None and args.limit < 1:
             parser.error("--limit must be a positive integer")
         backfill_bout_summary(os.environ["UFC_DATABASE_URL"], args.limit, args.force)
@@ -43,9 +49,13 @@ def main() -> None:
         if args.force:
             parser.error("--force applies only to backfill-bout-summary")
         uc.loop().run_until_complete(
-            backfill_fight_details(os.environ["UFC_DATABASE_URL"], args.limit)
+            backfill_fight_details(
+                os.environ["UFC_DATABASE_URL"], args.limit, args.retry_unavailable
+            )
         )
         return
+    if args.retry_unavailable:
+        parser.error("--retry-unavailable applies only to backfill-fight-details")
     if args.force:
         parser.error("--force applies only to backfill-bout-summary")
     if args.command == "backfill-bouts":

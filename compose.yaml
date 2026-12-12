@@ -66,6 +66,8 @@ services:
       - /migrations/004_bout_details.sql
       - -f
       - /migrations/005_rename_bout_summary.sql
+      - -f
+      - /migrations/006_bout_detail_unavailable.sql
     depends_on:
       postgres:
         condition: service_healthy

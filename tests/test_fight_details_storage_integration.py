@@ -12,12 +12,16 @@ import psycopg
 import pytest
 
 from ufc_ingest.bouts.details_parser import parse_fight_details
-from ufc_ingest.bouts.details_storage import BoutWork, load_fight_details, pending_bout_details
+from ufc_ingest.bouts.details_storage import (
+    BoutWork, load_fight_details, pending_bout_details,
+    record_unavailable_fight_details,
+)
 
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL not set")
 HTML = (Path(__file__).parent / "fixtures" / "fight_details.html").read_text()
+UNAVAILABLE_HTML = (Path(__file__).parent / "fixtures" / "fight_stats_unavailable.html").read_text()
 
 
 def test_detail_load_is_resumable_deduplicated_and_atomic():
@@ -32,7 +36,8 @@ def test_detail_load_is_resumable_deduplicated_and_atomic():
         with conn.cursor() as cur:
             cur.execute(
                 "TRUNCATE raw.bout_fighter_round_stats, raw.bout_fighter_totals, "
-                "raw.bout_detail_fetch, raw.bout_summary, raw.bout, raw.event_detail_fetch, "
+                "raw.bout_detail_fetch, raw.bout_detail_unavailable, raw.bout_summary, "
+                "raw.bout, raw.event_detail_fetch, "
                 "raw.event, raw.source_page RESTART IDENTITY CASCADE"
             )
             cur.execute(
@@ -69,6 +74,19 @@ def test_detail_load_is_resumable_deduplicated_and_atomic():
             )
 
     assert [item.fight_id for item in pending_bout_details(DATABASE_URL)] == [fight_id]
+    record_unavailable_fight_details(DATABASE_URL, work, UNAVAILABLE_HTML)
+    assert pending_bout_details(DATABASE_URL) == []
+    assert [item.fight_id for item in pending_bout_details(
+        DATABASE_URL, retry_unavailable=True
+    )] == [fight_id]
+    record_unavailable_fight_details(DATABASE_URL, work, UNAVAILABLE_HTML)
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*), min(content_sha256) FROM raw.bout_detail_unavailable"
+            )
+            assert cur.fetchone() == (1, sha256(UNAVAILABLE_HTML.encode()).hexdigest())
+
     parsed = parse_fight_details(fight_id, HTML)
     first = load_fight_details(DATABASE_URL, work, HTML, parsed)
     assert (first.fighter_totals, first.round_rows) == (2, 4)
@@ -80,10 +98,11 @@ def test_detail_load_is_resumable_deduplicated_and_atomic():
         with conn.cursor() as cur:
             cur.execute(
                 """SELECT (SELECT count(*) FROM raw.bout_detail_fetch),
+                          (SELECT count(*) FROM raw.bout_detail_unavailable),
                           (SELECT count(*) FROM raw.bout_fighter_totals),
                           (SELECT count(*) FROM raw.bout_fighter_round_stats)"""
             )
-            assert cur.fetchone() == (1, 2, 4)
+            assert cur.fetchone() == (1, 0, 2, 4)
             cur.execute(
                 """SELECT sig_str_landed, head_landed, control_seconds
                    FROM raw.bout_fighter_totals WHERE fight_id = %s AND fighter_id = %s""",
