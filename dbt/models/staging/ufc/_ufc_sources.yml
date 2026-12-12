@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: ufc
+    schema: raw
+    description: UFCStats data committed by the ingestion jobs in the ufc database.
+    tables:
+      - name: event
+        description: Event registry from the UFCStats index. May include future events.
+      - name: bout
+        description: Registered fights and their order on each event page.
+      - name: bout_summary
+        description: One summary per fight parsed from saved event HTML.
+      - name: fighter_profile
+        description: Latest saved profile and career measurements for each fighter.
+      - name: bout_fighter_totals
+        description: Fighter totals from successfully parsed fight pages.
+      - name: bout_fighter_round_stats
+        description: Individual round statistics from successfully parsed fight pages.
+      - name: bout_detail_unavailable
+        description: Pages where UFCStats explicitly reported unavailable round statistics.
+      - name: bout_detail_fetch
+        description: Successful fight page snapshots, used to test coverage by distinct fight ID.

@@ -1,0 +1,387 @@
+version: 2
+
+models:
+  - name: stg_ufc__events
+    description: One row per registered event, including future dates that appear in the source index.
+    data_tests:
+      - row_count_matches:
+          arguments:
+            raw_table: event
+    columns:
+      - name: event_id
+        description: UFCStats event identifier.
+        data_tests:
+          - not_null
+          - unique
+      - name: detail_url
+        description: URL of the event page.
+      - name: event_name
+        description: Event title.
+      - name: event_date
+        description: Calendar date listed by UFCStats.
+        data_tests:
+          - not_null
+      - name: location
+        description: Event location as displayed by UFCStats.
+      - name: first_seen_at
+        description: Time the collector first registered this record.
+      - name: last_seen_at
+        description: Most recent time the collector observed this record.
+      - name: source_fetch_id
+        description: Source event index snapshot identifier.
+        data_tests:
+          - not_null
+
+  - name: stg_ufc__bouts
+    description: One row per bout registered on an event page.
+    data_tests:
+      - row_count_matches:
+          arguments:
+            raw_table: bout
+    columns:
+      - name: fight_id
+        description: UFCStats fight identifier.
+        data_tests:
+          - not_null
+          - unique
+      - name: event_id
+        description: UFCStats event identifier.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_ufc__events')
+                field: event_id
+      - name: detail_url
+        description: URL of the detailed fight page.
+      - name: bout_order
+        description: One-based row position on the event page.
+      - name: first_seen_at
+        description: Time the collector first registered this record.
+      - name: last_seen_at
+        description: Most recent time the collector observed this record.
+      - name: source_fetch_id
+        description: Source event page snapshot identifier.
+        data_tests:
+          - not_null
+
+  - name: stg_ufc__bout_summary
+    description: One event-page summary per parsed bout, including incomplete summaries.
+    data_tests:
+      - row_count_matches:
+          arguments:
+            raw_table: bout_summary
+      - partial_records
+    columns:
+      - name: fight_id
+        description: UFCStats fight identifier.
+        data_tests:
+          - not_null
+          - unique
+          - relationships:
+              arguments:
+                to: ref('stg_ufc__bouts')
+                field: fight_id
+      - name: source_fetch_id
+        description: Source event page snapshot identifier.
+        data_tests:
+          - not_null
+      - name: fighter_1_id
+        description: First fighter ID in event-page order.
+      - name: fighter_1_name
+        description: First fighter name in event-page order.
+      - name: fighter_2_id
+        description: Second fighter ID in event-page order.
+      - name: fighter_2_name
+        description: Second fighter name in event-page order.
+      - name: outcome
+        description: Result type of win, draw or no_contest when known.
+      - name: winner_fighter_id
+        description: Fighter credited with the win, if any.
+      - name: weight_class
+        description: Division shown on the event page.
+      - name: method
+        description: Result method as published.
+      - name: method_detail
+        description: Additional description of the finish.
+      - name: finish_round
+        description: Round in which the bout ended.
+      - name: finish_time_seconds
+        description: Elapsed seconds in the final round.
+      - name: is_title_fight
+        description: Whether the source labels the bout as a title fight.
+      - name: fighter_1_kd
+        description: Fighter 1 knockdowns from the event summary.
+      - name: fighter_2_kd
+        description: Fighter 2 knockdowns from the event summary.
+      - name: fighter_1_str
+        description: Fighter 1 strikes landed from the event summary.
+      - name: fighter_2_str
+        description: Fighter 2 strikes landed from the event summary.
+      - name: fighter_1_td
+        description: Fighter 1 takedowns from the event summary.
+      - name: fighter_2_td
+        description: Fighter 2 takedowns from the event summary.
+      - name: fighter_1_sub
+        description: Fighter 1 submission attempts from the event summary.
+      - name: fighter_2_sub
+        description: Fighter 2 submission attempts from the event summary.
+      - name: parse_status
+        description: Whether the source parser returned a complete or partial record.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['complete', 'partial']
+      - name: parse_issues
+        description: Array of missing or invalid fields reported by the parser.
+      - name: parsed_at
+        description: Time the summary was parsed.
+
+  - name: stg_ufc__fighter_profiles
+    description: One current profile per collected fighter. Career figures reflect the profile at collection time.
+    data_tests:
+      - row_count_matches:
+          arguments:
+            raw_table: fighter_profile
+      - partial_records
+    columns:
+      - name: fighter_id
+        description: UFCStats fighter identifier.
+        data_tests:
+          - not_null
+          - unique
+      - name: fighter_name
+        description: Fighter name as displayed on the source page.
+        data_tests:
+          - not_null
+      - name: nickname
+        description: Optional fighter nickname.
+      - name: wins
+        description: Career wins.
+      - name: losses
+        description: Career losses.
+      - name: draws
+        description: Career draws.
+      - name: no_contests
+        description: Career no-contests, null if the source omits the count.
+      - name: height_inches
+        description: Listed height in inches.
+      - name: weight_lbs
+        description: Listed weight in pounds.
+      - name: reach_inches
+        description: Listed reach in inches.
+      - name: stance
+        description: Reported fighting stance.
+      - name: date_of_birth
+        description: Reported birth date.
+      - name: sig_str_landed_per_min
+        description: Significant strikes landed per minute.
+      - name: sig_str_accuracy_pct
+        description: Significant striking accuracy on a 0–100 scale.
+      - name: sig_str_absorbed_per_min
+        description: Significant strikes absorbed per minute.
+      - name: sig_str_defense_pct
+        description: Significant strike defense on a 0–100 scale.
+      - name: takedown_avg_per_15_min
+        description: Average takedowns landed per 15 minutes.
+      - name: takedown_accuracy_pct
+        description: Takedown accuracy on a 0–100 scale.
+      - name: takedown_defense_pct
+        description: Takedown defense on a 0–100 scale.
+      - name: submission_avg_per_15_min
+        description: Average submissions attempted per 15 minutes.
+      - name: source_fetch_id
+        description: Source fighter profile snapshot identifier.
+        data_tests:
+          - not_null
+      - name: parse_status
+        description: Whether the source parser returned a complete or partial record.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['complete', 'partial']
+      - name: parse_issues
+        description: Array of missing or invalid fields reported by the parser.
+      - name: updated_at
+        description: Time the current profile was last saved.
+
+  - name: stg_ufc__fighter_totals
+    description: One row per fighter per detailed fight. Join by fighter ID because fighter order can vary across pages.
+    data_tests:
+      - row_count_matches:
+          arguments:
+            raw_table: bout_fighter_totals
+      - unique_key:
+          arguments:
+            columns: [fight_id, fighter_id]
+      - valid_fight_metrics
+    columns:
+      - name: fight_id
+        description: UFCStats fight identifier.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_ufc__bouts')
+                field: fight_id
+      - name: fighter_id
+        description: UFCStats fighter identifier.
+        data_tests:
+          - not_null
+      - name: fighter_name
+        description: Fighter name as displayed on the source page.
+        data_tests:
+          - not_null
+      - name: fighter_order
+        description: Position on the fight page, either 1 or 2.
+      - name: source_fetch_id
+        description: Identifier of the fight page snapshot used to parse these statistics.
+        data_tests:
+          - not_null
+      - name: knockdowns
+        description: Number of knockdowns.
+      - name: sig_str_landed
+        description: Significant strikes landed.
+      - name: sig_str_attempted
+        description: Significant strikes attempted.
+      - name: total_str_landed
+        description: Total strikes landed.
+      - name: total_str_attempted
+        description: Total strikes attempted.
+      - name: takedowns_landed
+        description: Takedowns completed.
+      - name: takedowns_attempted
+        description: Takedowns attempted.
+      - name: submission_attempts
+        description: Submission attempts.
+      - name: reversals
+        description: Number of reversals.
+      - name: control_seconds
+        description: Time in control, measured in seconds.
+      - name: head_landed
+        description: Significant strikes landed to the head.
+      - name: head_attempted
+        description: Significant strikes attempted to the head.
+      - name: body_landed
+        description: Significant strikes landed to the body.
+      - name: body_attempted
+        description: Significant strikes attempted to the body.
+      - name: leg_landed
+        description: Significant strikes landed to the legs.
+      - name: leg_attempted
+        description: Significant strikes attempted to the legs.
+      - name: distance_landed
+        description: Significant strikes landed at distance.
+      - name: distance_attempted
+        description: Significant strikes attempted at distance.
+      - name: clinch_landed
+        description: Significant strikes landed in the clinch.
+      - name: clinch_attempted
+        description: Significant strikes attempted in the clinch.
+      - name: ground_landed
+        description: Significant strikes landed on the ground.
+      - name: ground_attempted
+        description: Significant strikes attempted on the ground.
+
+  - name: stg_ufc__fighter_round_stats
+    description: One row per fighter per round of a detailed fight.
+    data_tests:
+      - row_count_matches:
+          arguments:
+            raw_table: bout_fighter_round_stats
+      - unique_key:
+          arguments:
+            columns: [fight_id, fighter_id, round_number]
+      - valid_fight_metrics
+    columns:
+      - name: fight_id
+        description: UFCStats fight identifier.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_ufc__bouts')
+                field: fight_id
+      - name: fighter_id
+        description: UFCStats fighter identifier.
+        data_tests:
+          - not_null
+      - name: round_number
+        description: One-based round number.
+        data_tests:
+          - not_null
+      - name: source_fetch_id
+        description: Identifier of the fight page snapshot used to parse these statistics.
+        data_tests:
+          - not_null
+      - name: knockdowns
+        description: Number of knockdowns.
+      - name: sig_str_landed
+        description: Significant strikes landed.
+      - name: sig_str_attempted
+        description: Significant strikes attempted.
+      - name: total_str_landed
+        description: Total strikes landed.
+      - name: total_str_attempted
+        description: Total strikes attempted.
+      - name: takedowns_landed
+        description: Takedowns completed.
+      - name: takedowns_attempted
+        description: Takedowns attempted.
+      - name: submission_attempts
+        description: Submission attempts.
+      - name: reversals
+        description: Number of reversals.
+      - name: control_seconds
+        description: Time in control, measured in seconds.
+      - name: head_landed
+        description: Significant strikes landed to the head.
+      - name: head_attempted
+        description: Significant strikes attempted to the head.
+      - name: body_landed
+        description: Significant strikes landed to the body.
+      - name: body_attempted
+        description: Significant strikes attempted to the body.
+      - name: leg_landed
+        description: Significant strikes landed to the legs.
+      - name: leg_attempted
+        description: Significant strikes attempted to the legs.
+      - name: distance_landed
+        description: Significant strikes landed at distance.
+      - name: distance_attempted
+        description: Significant strikes attempted at distance.
+      - name: clinch_landed
+        description: Significant strikes landed in the clinch.
+      - name: clinch_attempted
+        description: Significant strikes attempted in the clinch.
+      - name: ground_landed
+        description: Significant strikes landed on the ground.
+      - name: ground_attempted
+        description: Significant strikes attempted on the ground.
+
+  - name: stg_ufc__bout_detail_unavailable
+    description: One row per fight explicitly reported by UFCStats as lacking round statistics.
+    data_tests:
+      - row_count_matches:
+          arguments:
+            raw_table: bout_detail_unavailable
+    columns:
+      - name: fight_id
+        description: UFCStats fight identifier.
+        data_tests:
+          - not_null
+          - unique
+          - relationships:
+              arguments:
+                to: ref('stg_ufc__bouts')
+                field: fight_id
+      - name: source_url
+        description: URL of the fight page.
+      - name: checked_at
+        description: Time the source last confirmed unavailable statistics.
+      - name: content_sha256
+        description: SHA-256 digest of the archived response.
+      - name: reason
+        description: Source classification for unavailable statistics.

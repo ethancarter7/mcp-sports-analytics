@@ -1,4 +1,7 @@
 .PHONY: help up airflow password status logs down
+.PHONY: dbt-debug dbt-run dbt-test dbt-build dbt-docs
+
+DBT = docker compose run --rm --no-deps dbt
 
 help:
 	@echo "make airflow  Start the stack and open the Airflow UI"
@@ -7,6 +10,11 @@ help:
 	@echo "make status   Show container status"
 	@echo "make logs     Follow Airflow logs"
 	@echo "make down     Stop the stack"
+	@echo "make dbt-debug Check the dbt project and Postgres connection"
+	@echo "make dbt-run   Create or update the dbt models"
+	@echo "make dbt-test  Test the existing models"
+	@echo "make dbt-build Build and test the models"
+	@echo "make dbt-docs  Generate and serve docs at http://localhost:8081"
 
 up:
 	docker compose up -d
@@ -25,3 +33,10 @@ logs:
 
 down:
 	docker compose down
+
+dbt-debug dbt-run dbt-test dbt-build:
+	$(DBT) $(@:dbt-%=%)
+
+dbt-docs:
+	$(DBT) docs generate
+	docker compose run --rm --no-deps --service-ports dbt docs serve --host 0.0.0.0 --port 8081 --no-browser

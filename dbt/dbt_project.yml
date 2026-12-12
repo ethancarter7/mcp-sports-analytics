@@ -1,0 +1,16 @@
+name: ufc_analytics
+version: "1.0.0"
+config-version: 2
+profile: ufc_analytics
+
+models:
+  ufc_analytics:
+    staging:
+      +schema: staging
+      +materialized: view
+    silver:
+      +schema: silver
+      +materialized: view
+    gold:
+      +schema: gold
+      +materialized: table

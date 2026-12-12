@@ -1,6 +1,6 @@
-# UFC analytics ingestion — chunks 1–4
+# UFC analytics — ingestion and dbt staging
 
-The first slice discovers UFCStats events. The second stores bout IDs from event pages. The third parses those saved pages into fight summaries. The fourth reads individual fight pages for fighter totals and round-by-round statistics. All four use manual Airflow DAGs; fighter profiles, dbt, and MCP follow later.
+The five manual Airflow DAGs discover UFCStats events, register bouts, parse saved event pages into summaries, collect detailed fight statistics, and fetch fighter profiles. dbt reads those raw tables and publishes seven documented views in the `staging` schema.
 
 ## Run locally
 
@@ -15,7 +15,7 @@ The `ufc-db-migrate` Compose service applies the ingestion schemas to the existi
 
 To connect from a desktop database viewer, choose PostgreSQL and use host `localhost`, port `5433`, database `ufc`, user `ufc`, and the `POSTGRES_PASSWORD` value from `.env` (or `local_dev_only` if unchanged). Disable SSL for this local connection. The port is bound only to your computer's loopback interface.
 
-The Python ingestion package is grouped by source entity: `src/ufc_ingest/events/` holds event index collection, parsing, and storage; `src/ufc_ingest/bouts/` holds event detail collection, bout-link parsing, and storage. `src/ufc_ingest/cli.py` is the shared entry point used by the Airflow DAGs.
+The Python ingestion package groups collection, parsing, and storage by entity under `src/ufc_ingest/events/`, `src/ufc_ingest/bouts/`, and `src/ufc_ingest/fighters/`. The Airflow DAGs share the entry point in `src/ufc_ingest/cli.py`.
 
 ## Backfill bout IDs
 
@@ -68,7 +68,62 @@ docker compose exec postgres psql -U ufc -d ufc -c 'SELECT count(*) FROM raw.bou
 
 `raw.bout_summary` remains the event-page summary and source cross-check while detailed coverage grows. Fighter order on fight pages can differ from event-page order; use fighter IDs to join records.
 
-## Verify
+## Backfill fighter profiles
+
+The collector combines both fighter ID columns from bout summaries, fighter totals, and valid UFCStats fighter links in registered bouts from saved event HTML. It selects distinct IDs in sorted order. A missing name on an event link does not disqualify a valid ID.
+
+Run a five-profile check without starting an Airflow run. Each successful profile is committed to the local `ufc` database.
+
+```sh
+docker compose run --rm --no-deps airflow-scheduler bash -lc 'xvfb-run -a python -m ufc_ingest.cli backfill-fighter-profiles --limit 5'
+docker compose exec postgres psql -U ufc -d ufc -c 'SELECT parse_status, count(*) FROM raw.fighter_profile GROUP BY parse_status;'
+```
+
+When ready, start the full manual backfill.
+
+```sh
+docker compose exec airflow-scheduler airflow dags trigger ufc_fighter_profile_backfill
+```
+
+The `collect_fighter_profiles` task skips saved profiles, including partial profiles with missing attributes. Failed pages remain pending. Add `--force` to the CLI command to include existing profiles in a refresh. The collector reuses an identical HTML snapshot and updates the current profile in the same transaction.
+
+UFCStats career figures reflect the profile at collection time and can differ from statistics calculated from recorded UFC bouts. Percentages use a 0–100 scale. Missing values are null, and a record without an explicit no-contest count leaves that field null. The full page includes fight history for future parsing.
+
+## Build the dbt staging views
+
+With Postgres running and the ingestion migrations applied, run these commands from the repo root. The dbt container connects to `postgres:5432/ufc` using the existing Compose credentials. Its commands run independently of Airflow, so a backfill can continue while you build.
+
+```sh
+docker compose build dbt
+make dbt-debug
+make dbt-build
+```
+
+Use `make dbt-run` to update views without tests, or `make dbt-test` to check the existing views. `make dbt-docs` generates the catalog and serves the model descriptions and lineage at <http://localhost:8081>. Press Ctrl+C in that terminal to stop serving docs.
+
+| View in `staging` | One row represents |
+| --- | --- |
+| `stg_ufc__events` | A registered event, possibly future-dated |
+| `stg_ufc__bouts` | A registered fight |
+| `stg_ufc__bout_summary` | An event-page fight summary, including partial records |
+| `stg_ufc__fighter_profiles` | A fighter's current profile |
+| `stg_ufc__fighter_totals` | One fighter in one detailed fight |
+| `stg_ufc__fighter_round_stats` | One fighter in one round |
+| `stg_ufc__bout_detail_unavailable` | A fight whose page explicitly reports unavailable round stats |
+
+Each view reads the latest committed data. Refresh your query in the database viewer to see new records. Staging trims text, maps blank values and missing markers to null, preserves numeric zeros and parsing metadata, and excludes HTML.
+
+```sql
+select parse_status, count(*) as fighters
+from staging.stg_ufc__fighter_profiles
+group by parse_status;
+```
+
+The build fails on key, relationship, metric, or row count errors. Four checks report warnings for partial profiles, partial summaries, fighter IDs in the structured bout data that lack profiles, and past bouts awaiting detailed stats. Explicitly unavailable fights are excluded from the pending count. Compare each view with its source in a single query so concurrent inserts cannot change the counts between reads.
+
+The empty `silver/` and `gold/` model folders are reserved for `silver_*` views and `gold_*` tables. dbt reports these two configuration paths as unused until their first models are added. Only the `staging` schema is built in this chunk.
+
+## Verify ingestion
 
 The browser access check runs inside the target container and does not write to Postgres:
 
@@ -85,7 +140,7 @@ docker compose run --rm --no-deps -v "$PWD/tests:/opt/airflow/tests:ro" airflow-
 
 The integration tests truncate only databases whose names end in `_test`, create fixture events, and check idempotence and rollback. Run `createdb` when the main `ufc` database is idle; PostgreSQL cannot clone a database with active connections. If `ufc_test` already exists, skip that command.
 
-If `ufc_test` already existed before these migrations, apply them to it once with `docker compose run --rm --no-deps ufc-db-migrate psql -h postgres -U ufc -d ufc_test -v ON_ERROR_STOP=1 -f /migrations/002_event_bouts.sql -f /migrations/003_bout_summary.sql -f /migrations/004_bout_details.sql -f /migrations/005_rename_bout_summary.sql -f /migrations/006_bout_detail_unavailable.sql`.
+If `ufc_test` already existed before these migrations, apply them to it once with `docker compose run --rm --no-deps ufc-db-migrate psql -h postgres -U ufc -d ufc_test -v ON_ERROR_STOP=1 -f /migrations/002_event_bouts.sql -f /migrations/003_bout_summary.sql -f /migrations/004_bout_details.sql -f /migrations/005_rename_bout_summary.sql -f /migrations/006_bout_detail_unavailable.sql -f /migrations/007_fighter_profiles.sql`.
 
 ## Data
 
@@ -98,6 +153,8 @@ If `ufc_test` already existed before these migrations, apply them to it once wit
 - `raw.bout_detail_unavailable`: source HTML and check time for fight pages that explicitly say round statistics are unavailable.
 - `raw.bout_fighter_totals`: one row per fighter per fight, with totals and striking breakdowns.
 - `raw.bout_fighter_round_stats`: one row per fighter per round, with the same detailed metrics.
+- `raw.fighter_detail_fetch` stores distinct HTML snapshots per fighter with the source URL, timestamp and SHA-256 digest.
+- `raw.fighter_profile` stores each fighter's current record, physical attributes, career metrics, parsing issues and source snapshot ID.
 
 The collector uses a visible Chromium process under a virtual display in Docker. If the site returns a challenge or incomplete page, it exits with an error and leaves existing event rows intact. Source access and reuse are governed by the source site's terms.
 

@@ -2,11 +2,9 @@
 
 import asyncio
 import logging
-import os
 import time
 
-import nodriver as uc
-
+from ufc_ingest.browser import new_browser
 from ufc_ingest.bouts.details_parser import (
     FightDetailsParseError,
     fight_stats_unavailable,
@@ -27,20 +25,6 @@ CONTENT_TIMEOUT_SECONDS = 10
 MAX_ATTEMPTS = 3
 PAGE_DELAY_SECONDS = 2
 BROWSER_RECYCLE_EVERY = 500
-
-
-async def _new_browser():
-    browser = await uc.start(
-        browser_executable_path=os.environ.get("UFC_CHROME_PATH", "/usr/bin/chromium"),
-        headless=False,
-        browser_args=["--no-sandbox", "--disable-dev-shm-usage"],
-    )
-    try:
-        tab = await asyncio.wait_for(browser.get("about:blank"), timeout=NAVIGATION_TIMEOUT_SECONDS)
-        return browser, tab
-    except Exception:
-        browser.stop()
-        raise
 
 
 async def _fetch_fight(tab, work: BoutWork):
@@ -78,13 +62,13 @@ async def backfill_fight_details(
     if not bouts:
         return
 
-    browser, tab = await _new_browser()
+    browser, tab = await new_browser()
     failures: list[str] = []
     try:
         for index, work in enumerate(bouts, start=1):
             if index > 1 and (index - 1) % BROWSER_RECYCLE_EVERY == 0:
                 browser.stop()
-                browser, tab = await _new_browser()
+                browser, tab = await new_browser()
                 logger.info("Restarted browser after %d fights", index - 1)
             try:
                 try:
@@ -92,7 +76,7 @@ async def backfill_fight_details(
                 except Exception:
                     logger.warning("Fight %s failed; retrying in a fresh browser", work.fight_id)
                     browser.stop()
-                    browser, tab = await _new_browser()
+                    browser, tab = await new_browser()
                     html, parsed = await _fetch_fight(tab, work)
                 if parsed is None:
                     record_unavailable_fight_details(database_url, work, html)

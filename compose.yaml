@@ -21,6 +21,22 @@ x-airflow-common: &airflow-common
       condition: service_healthy
 
 services:
+  dbt:
+    profiles: ["dbt"]
+    build: ./dbt
+    environment:
+      DBT_HOST: postgres
+      DBT_PORT: "5432"
+      DBT_DATABASE: ufc
+      DBT_USER: ufc
+      DBT_ENV_SECRET_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only}
+      DBT_PROFILES_DIR: /project
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+    volumes:
+      - ./dbt:/project
+    ports:
+      - "127.0.0.1:8081:8081"
+
   postgres:
     image: postgres:16.11
     ports:
@@ -68,6 +84,8 @@ services:
       - /migrations/005_rename_bout_summary.sql
       - -f
       - /migrations/006_bout_detail_unavailable.sql
+      - -f
+      - /migrations/007_fighter_profiles.sql
     depends_on:
       postgres:
         condition: service_healthy
