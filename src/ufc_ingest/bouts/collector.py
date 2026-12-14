@@ -21,10 +21,10 @@ async def _fetch_event_html(tab, event: EventWork) -> tuple[str, list[BoutLink]]
     last_error: Exception | None = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            await tab.get(event.detail_url)
+            await asyncio.wait_for(tab.get(event.detail_url), timeout=PAGE_TIMEOUT_SECONDS)
             deadline = time.monotonic() + PAGE_TIMEOUT_SECONDS
             while time.monotonic() < deadline:
-                html = await tab.get_content()
+                html = await asyncio.wait_for(tab.get_content(), timeout=10)
                 try:
                     bouts = parse_bout_links(html)
                     return html, bouts

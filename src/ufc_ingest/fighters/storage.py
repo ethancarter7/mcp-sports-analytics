@@ -1,13 +1,17 @@
 """Discover distinct fighters and commit each profile with its source snapshot."""
 
 from dataclasses import asdict, fields
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from hashlib import sha256
 import re
+from zoneinfo import ZoneInfo
 
 import psycopg
 
 from ufc_ingest.fighters.parser import BASE_URL, ID_PATTERN, FighterProfile, event_fighter_ids
+
+
+EDMONTON = ZoneInfo("America/Edmonton")
 
 
 def profile_url(fighter_id: str) -> str:
@@ -15,35 +19,59 @@ def profile_url(fighter_id: str) -> str:
 
 
 def pending_fighter_ids(
-    database_url: str, limit: int | None = None, force: bool = False
+    database_url: str, limit: int | None = None, force: bool = False,
+    refresh_active: bool = False,
 ) -> list[str]:
     if limit is not None and limit < 1:
         raise ValueError("limit must be a positive integer")
+    if force and refresh_active:
+        raise ValueError("Choose either force or refresh_active")
     with psycopg.connect(database_url) as conn:
+        # Use the same time zone data as the Airflow schedule for both dates.
+        today = datetime.now(EDMONTON).date()
+        saved = {} if force else {
+            fid: updated_at.astimezone(EDMONTON).date()
+            for fid, updated_at in conn.execute("SELECT fighter_id, updated_at FROM raw.fighter_profile")
+        }
+
+        def eligible(fighter_id: str, event_date: date) -> bool:
+            return fighter_id not in saved or (
+                refresh_active and saved[fighter_id] <= event_date < today
+            )
+
         rows = conn.execute(
-            """SELECT fighter_1_id FROM raw.bout_summary
-               UNION SELECT fighter_2_id FROM raw.bout_summary
-               UNION SELECT fighter_id FROM raw.bout_fighter_totals"""
+            """WITH participants AS (
+                   SELECT fight_id, fighter_1_id AS fighter_id FROM raw.bout_summary
+                   UNION ALL SELECT fight_id, fighter_2_id FROM raw.bout_summary
+                   UNION ALL SELECT fight_id, fighter_id FROM raw.bout_fighter_totals
+               )
+               SELECT p.fighter_id, e.event_date
+               FROM participants p
+               JOIN raw.bout b USING (fight_id)
+               JOIN raw.event e USING (event_id)
+               WHERE p.fighter_id IS NOT NULL"""
         )
-        ids = {value.lower() for (value,) in rows if value and ID_PATTERN.fullmatch(value)}
+        ids = {
+            value.lower() for value, event_date in rows
+            if ID_PATTERN.fullmatch(value) and eligible(value.lower(), event_date)
+        }
         # Stream each saved event once. Only parse the DOM when a link might add an ID.
         with conn.cursor(name="fighter_links") as cur:
             cur.itersize = 20
             cur.execute(
-                """SELECT f.html, b.fights
+                """SELECT f.html, b.fights, e.event_date
                    FROM raw.event_detail_fetch f
+                   JOIN raw.event e ON e.event_id = f.event_id
                    JOIN (SELECT source_fetch_id, array_agg(lower(fight_id)) AS fights
                          FROM raw.bout GROUP BY source_fetch_id) b
                      ON f.fetch_id = b.source_fetch_id"""
             )
-            for html, fights in cur:
+            for html, fights, event_date in cur:
                 candidates = re.finditer(r"fighter-details/([0-9a-fA-F]{16})", html)
-                if any(m[1].lower() not in ids for m in candidates):
-                    ids.update(event_fighter_ids(html, set(fights)))
-        if not force:
-            ids.difference_update(row[0] for row in conn.execute(
-                "SELECT fighter_id FROM raw.fighter_profile"
-            ))
+                if any(m[1].lower() not in ids and eligible(m[1].lower(), event_date)
+                       for m in candidates):
+                    ids.update(fid for fid in event_fighter_ids(html, set(fights))
+                               if eligible(fid, event_date))
     return sorted(ids)[:limit]
 
 

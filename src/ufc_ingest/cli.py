@@ -26,9 +26,14 @@ def main() -> None:
         ],
     )
     parser.add_argument("--limit", type=int, default=None, help="Maximum pending pages")
-    parser.add_argument(
+    refresh = parser.add_mutually_exclusive_group()
+    refresh.add_argument(
         "--force", action="store_true",
         help="Reparse saved bout summaries or refresh already collected fighter profiles",
+    )
+    refresh.add_argument(
+        "--refresh-active", action="store_true",
+        help="Also refresh fighters with a completed bout since their last profile update",
     )
     parser.add_argument(
         "--retry-unavailable", action="store_true",
@@ -37,6 +42,8 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stdout)
 
+    if args.refresh_active and args.command != "backfill-fighter-profiles":
+        parser.error("--refresh-active applies only to backfill-fighter-profiles")
     if args.retry_unavailable and args.command != "backfill-fight-details":
         parser.error("--retry-unavailable applies only to backfill-fight-details")
     if args.force and args.command not in {"backfill-bout-summary", "backfill-fighter-profiles"}:
@@ -45,7 +52,9 @@ def main() -> None:
         parser.error("--limit must be a positive integer")
     if args.command == "backfill-fighter-profiles":
         uc.loop().run_until_complete(
-            backfill_fighter_profiles(os.environ["UFC_DATABASE_URL"], args.limit, args.force)
+            backfill_fighter_profiles(
+                os.environ["UFC_DATABASE_URL"], args.limit, args.force, args.refresh_active
+            )
         )
         return
     if args.command == "backfill-bout-summary":

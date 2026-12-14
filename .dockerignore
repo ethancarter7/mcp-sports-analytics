@@ -5,4 +5,5 @@
 __pycache__
 data
 logs
-dbt
+dbt/*
+!dbt/requirements.txt

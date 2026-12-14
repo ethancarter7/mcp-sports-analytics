@@ -1,21 +1,49 @@
-# UFC analytics — ingestion and dbt staging
+# UFC analytics — weekly ingestion and dbt staging
 
-The five manual Airflow DAGs discover UFCStats events, register bouts, parse saved event pages into summaries, collect detailed fight statistics, and fetch fighter profiles. dbt reads those raw tables and publishes seven documented views in the `staging` schema.
+The `ufc_weekly_pipeline` Airflow DAG refreshes UFCStats data every Monday at noon in Edmonton and runs `dbt build`. Five manual DAGs reuse the same ingestion tasks for individual backfills and repairs.
 
 ## Run locally
 
 1. Copy `.env.example` to `.env`, replace `AIRFLOW_JWT_SECRET` with a random string of at least 64 characters, and set a local Postgres password if desired.
 2. Run `make airflow` to start the stack and open the Airflow UI on macOS. Use `make password` to print the current login, `make status` to check containers, `make logs` to follow Airflow logs, and `make down` to stop the stack.
-3. Trigger the event registry with `docker compose exec airflow-scheduler airflow dags trigger ufc_event_backfill`. Then run a five-event bout smoke check and trigger the full bout DAG as shown below. The Airflow UI is available at <http://localhost:8080>.
+3. In [Airflow](http://localhost:8080), check that `ufc_weekly_pipeline` is enabled. To populate an empty installation before Monday, trigger it once. A full historical backfill can take many hours.
 4. Inspect the result with `docker compose exec postgres psql -U ufc -d ufc -c 'SELECT count(*) FROM raw.event;'`.
 
-The first Docker run creates two databases in one Postgres service: `airflow` for Airflow metadata and `ufc` for source data. The event DAG has no schedule yet. It fetches the completed-events index once, validates all rows, and writes a source page snapshot plus event upserts in one transaction. A repeated run updates `last_seen_at` without duplicating events. A run with fewer than 100 parsed events, or fewer than the existing registry, fails without changing event rows.
+The first Docker run creates two databases in one Postgres service, `airflow` for Airflow metadata and `ufc` for source data. The event task fetches the completed-events index once, validates all rows, and writes a source page snapshot plus event upserts in one transaction. A repeated run updates `last_seen_at` without duplicating events. A run with fewer than 100 parsed events, or fewer than the existing registry, fails without changing event rows.
 
 The `ufc-db-migrate` Compose service applies the ingestion schemas to the existing `ufc` database on startup. Its SQL is idempotent, so restarting the stack preserves existing rows.
 
 To connect from a desktop database viewer, choose PostgreSQL and use host `localhost`, port `5433`, database `ufc`, user `ufc`, and the `POSTGRES_PASSWORD` value from `.env` (or `local_dev_only` if unchanged). Disable SSL for this local connection. The port is bound only to your computer's loopback interface.
 
 The Python ingestion package groups collection, parsing, and storage by entity under `src/ufc_ingest/events/`, `src/ufc_ingest/bouts/`, and `src/ufc_ingest/fighters/`. The Airflow DAGs share the entry point in `src/ufc_ingest/cli.py`.
+
+## Weekly schedule and recovery
+
+The schedule starts December 14, 2026 and uses `0 12 * * 1` in `America/Edmonton`. Keep your laptop awake with Docker and the scheduler running at noon. The UI may display UTC. Catchup is disabled, so Airflow won't replay every missed week.
+
+The weekly run executes these steps in order.
+
+1. Refresh the event index.
+2. Register bouts from completed events with no saved detail page.
+3. Parse missing or changed bout summaries from saved HTML.
+4. Fetch missing fight statistics, skipping explicitly unavailable pages.
+5. Collect missing fighter profiles and update fighters who competed since their previous refresh.
+6. Run all dbt models and tests. Warnings appear in the task log. A dbt error fails the task.
+
+Only one weekly run can be active at once. The `ufc_ingestion` pool has one slot shared by the manual and weekly ingestion tasks. CLI commands run outside that pool. Weekly tasks retry twice at five-minute intervals. To investigate a failure, open the run in Airflow, select the failed task and read its logs. After resolving the issue, clear the failed task and its downstream tasks to resume. Each successful page remains saved.
+
+If a run was missed, check the run list first. When no run is active or queued and the latest Monday hasn't been processed, trigger one refresh.
+
+```sh
+docker compose exec airflow-scheduler airflow dags trigger ufc_weekly_pipeline
+```
+
+Airflow uses an isolated dbt virtual environment, a read-only project mount and temporary build directories. Task output is retained in Airflow logs. The standalone dbt commands below use the same dependency versions and keep their own artifacts. After changing `dbt/requirements.txt`, rebuild both images and restart Airflow when it is idle.
+
+```sh
+docker compose build airflow-scheduler dbt
+docker compose up -d
+```
 
 ## Backfill bout IDs
 
@@ -85,7 +113,7 @@ When ready, start the full manual backfill.
 docker compose exec airflow-scheduler airflow dags trigger ufc_fighter_profile_backfill
 ```
 
-The `collect_fighter_profiles` task skips saved profiles, including partial profiles with missing attributes. Failed pages remain pending. Add `--force` to the CLI command to include existing profiles in a refresh. The collector reuses an identical HTML snapshot and updates the current profile in the same transaction.
+The manual fighter DAG skips saved profiles, including partial profiles. Failed pages remain pending. Weekly runs use `--refresh-active` to also refresh fighters with a completed event on or after the Edmonton date of their last update. Events dated today or later do not trigger a refresh. Use `--force` instead to include all existing profiles. The collector reuses an identical HTML snapshot and updates the current profile in the same transaction.
 
 UFCStats career figures reflect the profile at collection time and can differ from statistics calculated from recorded UFC bouts. Percentages use a 0–100 scale. Missing values are null, and a record without an explicit no-contest count leaves that field null. The full page includes fight history for future parsing.
 

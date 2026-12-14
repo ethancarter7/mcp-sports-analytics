@@ -1,7 +1,7 @@
 """Exercise discovery, resumption, refresh and rollback on a disposable database."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 import os
 from pathlib import Path
 
@@ -17,7 +17,7 @@ from ufc_ingest.bouts.summary_storage import SummaryFetch, load_bout_summary
 from ufc_ingest.events.parser import Event
 from ufc_ingest.events.storage import load_events
 from ufc_ingest.fighters.parser import parse_fighter_profile
-from ufc_ingest.fighters.storage import load_fighter_profile, pending_fighter_ids
+from ufc_ingest.fighters.storage import EDMONTON, load_fighter_profile, pending_fighter_ids
 
 
 DB = os.getenv("TEST_DATABASE_URL")
@@ -64,3 +64,19 @@ def test_discover_resume_and_refresh_fighter_profiles():
         assert conn.execute(
             "SELECT fighter_id, wins, source_fetch_id FROM raw.fighter_profile"
         ).fetchall() == [(ids[0], 33, latest)]
+
+    # The first ID is only in HTML, the third only in totals, the fourth only in
+    # the summary. The second occurs in both structured sources and is still new.
+    for fighter_id in ids[2:]:
+        load_fighter_profile(DB, replace(profile, fighter_id=fighter_id), html)
+    assert pending_fighter_ids(DB, refresh_active=True) == [ids[1]]
+    with psycopg.connect(DB) as conn:
+        # Jan 2 UTC is still the Jan 1 event date in Edmonton.
+        conn.execute("UPDATE raw.fighter_profile SET updated_at = '2020-01-02 01:00:00+00'")
+    assert pending_fighter_ids(DB) == [ids[1]]
+    assert pending_fighter_ids(DB, refresh_active=True) == ids
+    load_fighter_profile(DB, profile, html)
+    assert pending_fighter_ids(DB, refresh_active=True) == ids[1:]
+    with psycopg.connect(DB) as conn:
+        conn.execute("UPDATE raw.event SET event_date = %s", (datetime.now(EDMONTON).date(),))
+    assert pending_fighter_ids(DB, refresh_active=True) == [ids[1]]

@@ -34,9 +34,10 @@ async def _fetch_profile(tab, fighter_id: str):
 
 
 async def backfill_fighter_profiles(
-    database_url: str, limit: int | None = None, force: bool = False
+    database_url: str, limit: int | None = None, force: bool = False,
+    refresh_active: bool = False,
 ) -> None:
-    ids = pending_fighter_ids(database_url, limit, force)
+    ids = pending_fighter_ids(database_url, limit, force, refresh_active)
     logger.info("Selected %d fighter profiles", len(ids))
     browser = None
     failures = []

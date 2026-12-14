@@ -20,11 +20,11 @@ async def fetch_events_html(timeout_seconds: int = 45) -> str:
         browser_args=["--no-sandbox", "--disable-dev-shm-usage"],
     )
     try:
-        tab = await browser.get(EVENTS_URL)
+        tab = await asyncio.wait_for(browser.get(EVENTS_URL), timeout=timeout_seconds)
         deadline = time.monotonic() + timeout_seconds
         last_error = "Page did not load"
         while time.monotonic() < deadline:
-            html = await tab.get_content()
+            html = await asyncio.wait_for(tab.get_content(), timeout=10)
             try:
                 events = parse_events(html)
                 if len(events) >= MIN_EXPECTED_EVENTS:

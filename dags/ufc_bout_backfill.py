@@ -1,14 +1,15 @@
 """Manually triggered event-to-bout ID backfill."""
 
-import subprocess
-
 import pendulum
-from airflow.sdk import dag, task
+from airflow.sdk import dag
+
+from tasks.bouts import collect_bout_ids
 
 
 @dag(
     dag_id="ufc_bout_backfill",
     schedule=None,
+    default_args={"retries": 1},
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     is_paused_upon_creation=False,
@@ -16,13 +17,6 @@ from airflow.sdk import dag, task
     tags=["ufc", "backfill"],
 )
 def ufc_bout_backfill():
-    @task(retries=1)
-    def collect_bout_ids():
-        subprocess.run(
-            ["xvfb-run", "-a", "python", "-m", "ufc_ingest.cli", "backfill-bouts"],
-            check=True,
-        )
-
     collect_bout_ids()
 
 

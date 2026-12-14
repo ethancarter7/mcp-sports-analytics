@@ -1,14 +1,15 @@
 """Manually collect detailed fight and round statistics."""
 
-import subprocess
-
 import pendulum
-from airflow.sdk import dag, task
+from airflow.sdk import dag
+
+from tasks.bouts import collect_fight_details
 
 
 @dag(
     dag_id="ufc_fight_detail_backfill",
     schedule=None,
+    default_args={"retries": 1},
     start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
     catchup=False,
     is_paused_upon_creation=False,
@@ -16,13 +17,6 @@ from airflow.sdk import dag, task
     tags=["ufc", "backfill"],
 )
 def ufc_fight_detail_backfill():
-    @task(retries=1)
-    def collect_fight_details():
-        subprocess.run(
-            ["xvfb-run", "-a", "python", "-m", "ufc_ingest.cli", "backfill-fight-details"],
-            check=True,
-        )
-
     collect_fight_details()
 
 
